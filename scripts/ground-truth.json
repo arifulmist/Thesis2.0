@@ -1,0 +1,19 @@
+{
+  "dataset": "fineract_synthetic_600_users",
+  "note": "Ground-truth labels for Phase 1 (Mode A) vs Phase 2 (Mode B) comparative evaluation. IT-VM-01 and IT-NS-01 depend on live host daemon inventories and are evaluated dynamically when daemons are online.",
+  "expectedControls": {
+    "IT-AC-01": { "status": "Non-Compliant", "violationCount": 2 },
+    "IT-AC-02": { "status": "Non-Compliant", "violationCount": 1 },
+    "IT-VM-01": { "statusWhenHostsOffline": "Insufficient Evidence", "statusWhenHostsOnline": "Compliant" },
+    "IT-NS-01": { "statusWhenHostsOffline": "Insufficient Evidence", "statusWhenXbankOnline": "Non-Compliant" },
+    "IT-LM-01": { "status": "Partially Compliant", "violationCount": 1 },
+    "IT-DP-01": { "status": "Compliant", "violationCount": 0 },
+    "IT-BC-01": { "status": "Compliant", "violationCount": 0 },
+    "FT-CDD-01": { "status": "Non-Compliant", "violationCount": 4 },
+    "FT-CDD-02": { "status": "Non-Compliant", "violationCount": 2 },
+    "FT-RK-01": { "status": "Partially Compliant", "violationCount": 2 },
+    "FT-TM-01": { "status": "Non-Compliant", "violationCount": 2 },
+    "FT-TM-02": { "status": "Non-Compliant", "violationCount": 1 },
+    "FT-GOV-01": { "status": "Non-Compliant", "violationCount": 2 }
+  }
+}
