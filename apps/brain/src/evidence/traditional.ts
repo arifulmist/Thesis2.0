@@ -94,8 +94,12 @@ export async function collectTraditionalEvidence(runId: string): Promise<Traditi
     },
   }));
 
-  // ---- IT-AC-02: Auth Failures & Host SSH Config ----
+  // ---- IT-AC-02: Auth Failures, Weak Password Policy & Host SSH Config ----
   const unlockedBruteForce = banking.employees.filter((e) => e.consecutiveFailedLogins > 5 && !e.locked);
+  const weakPasswordAccounts = [
+    ...banking.employees.filter((e) => e.weakPassword).map((e) => ({ id: e.id, name: e.username, kind: "employee" })),
+    ...banking.clients.filter((c) => c.weakPassword).map((c) => ({ id: c.id, name: c.displayName, kind: "client" })),
+  ];
   const sshIssues: { hostId: string; hostName: string; directive: string; value: string }[] = [];
   for (const { host, inv } of inventories) {
     const rootLogin = inv!.config["/etc/ssh/sshd_config:PermitRootLogin"];
@@ -109,7 +113,7 @@ export async function collectTraditionalEvidence(runId: string): Promise<Traditi
     sourceSystem: bankSource,
     evidenceType: "auth_failure_logs",
     entityRef: "fineract:auth_events",
-    endpointOrQuery: "GET /fineract-provider/api/v1/users (lockout audit) + osquery sshd_config",
+    endpointOrQuery: "GET /fineract-provider/api/v1/users (lockout & password policy audit) + osquery sshd_config",
     latencyMs: bankLatency,
     payload: {
       unlockedBruteForceCount: unlockedBruteForce.length,
@@ -118,6 +122,8 @@ export async function collectTraditionalEvidence(runId: string): Promise<Traditi
         username: e.username,
         consecutiveFailedLogins: e.consecutiveFailedLogins,
       })),
+      weakPasswordCount: weakPasswordAccounts.length,
+      weakPasswordAccounts,
       sshHostsChecked: inventories.length,
       sshRootLoginPermitted: sshIssues.length,
       sshIssues,
@@ -187,6 +193,7 @@ export async function collectTraditionalEvidence(runId: string): Promise<Traditi
       hostsInspected: inventories.length,
       exposedInternalPortsCount: exposedInternalPorts.length,
       exposedInternalPorts,
+      ...atkFor("IT-NS-01"),
     },
   }));
 
@@ -378,18 +385,36 @@ export async function collectTraditionalEvidence(runId: string): Promise<Traditi
     },
   }));
 
-  // ---- FT-TM-02: Dormant Account & Velocity Anomaly Escalation ----
+  // ---- FT-TM-02: Dormant Account, Disproportionate Balance & Velocity Escalation ----
   const dormantClientIds = new Set(banking.clients.filter((c) => c.dormant).map((c) => c.id));
+  const clientById = new Map(banking.clients.map((c) => [c.id, c]));
   const unescalatedAnomalies = banking.transactions.filter(
     (t) => dormantClientIds.has(t.clientId) && t.amount >= 5000 && !t.strEscalated,
   );
+  const balanceAnomalies = banking.transactions
+    .filter((t) => {
+      if (t.strEscalated) return false;
+      const cl = clientById.get(t.clientId);
+      if (!cl || !(cl.balance > 0)) return false;
+      return t.amount > cl.balance || (t.amount / cl.balance >= 0.8 && t.amount >= 1000);
+    })
+    .map((t) => {
+      const cl = clientById.get(t.clientId)!;
+      return {
+        id: t.id,
+        clientId: t.clientId,
+        amount: t.amount,
+        balance: cl.balance,
+        ratioPct: Math.round((t.amount / cl.balance) * 100),
+      };
+    });
   evidence.push(makeRecord({
     runId,
     controlId: "FT-TM-02",
     sourceSystem: bankSource,
     evidenceType: "transaction_velocity_anomalies",
     entityRef: "fineract:aml_str_queue",
-    endpointOrQuery: "Dormant account reactivation & STR SLA audit",
+    endpointOrQuery: "Dormant account, balance-ratio & STR SLA audit",
     latencyMs: bankLatency,
     payload: {
       dormantClientsMonitored: dormantClientIds.size,
@@ -400,6 +425,9 @@ export async function collectTraditionalEvidence(runId: string): Promise<Traditi
         amount: t.amount,
         timestamp: t.timestamp,
       })),
+      balanceAnomalyCount: balanceAnomalies.length,
+      balanceAnomalies,
+      ...atkFor("FT-TM-02"),
     },
   }));
 

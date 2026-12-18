@@ -113,7 +113,7 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
                 <CardHeader
                   title={`Asset Audit Events (${logs.data.auditEvents.length})`}
                   icon={<ScrollText className="size-4 text-blue-400" />}
-                  sub={`Events logged by Prohori for ${logs.data.hostName}`}
+                  sub={`Events logged by Bormo for ${logs.data.hostName}`}
                 />
                 {logs.data.auditEvents.length === 0 ? (
                   <div className="p-4 text-sm text-muted">No asset-specific audit events recorded yet.</div>

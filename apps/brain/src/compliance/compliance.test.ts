@@ -4,8 +4,15 @@ import { COMPLIANCE_CATALOG } from "./catalog";
 import { evaluateCompliance } from "./engine";
 import { collectTraditionalEvidence } from "../evidence/traditional";
 import { calculateControlRisk } from "../risk/scorer";
-import { buildSyntheticFineractDataset } from "../connectors/fineract";
+import { buildSyntheticFineractDataset, remediateSyntheticControl, resetSyntheticDataset } from "../connectors/fineract";
 import { validateAndNormalizeAgentEvidence, type ObservedToolCall } from "../evidence/validator";
+import {
+  applyControlMitigation,
+  clearAllMitigations,
+  getActiveAttackSummary,
+  handleBankGateway,
+  isWeakPassword,
+} from "./attacks";
 
 describe("Phase 1 Compliance Monitoring & Explainable Risk Scoring", () => {
   test("catalog cleanly separates General IT (ISO 27001 / NIST CSF) from FinTech (FATF)", () => {
@@ -154,5 +161,76 @@ describe("Phase 1 Compliance Monitoring & Explainable Risk Scoring", () => {
     expect(ok.record?.collectionMode).toBe("agentic");
     expect(ok.record?.sha256Hash).toMatch(/^[a-f0-9]{64}$/);
     expect(JSON.stringify(ok.record?.payload)).toContain("[REDACTED_INJECTION]");
+  });
+
+  test("gateway detects weak passwords, disproportionate transfers, and DDoS floods, and enforces blocks upon mitigation", async () => {
+    clearAllMitigations();
+    resetSyntheticDataset();
+    try {
+      expect(isWeakPassword("123456", "cust-1")).toBeTruthy();
+      expect(isWeakPassword("00003", "00003")).toBeTruthy();
+      expect(isWeakPassword("Str0ng!Bank#2026", "00003")).toBeNull();
+
+      // 1. Weak password detection -> solve -> HTTP 400 enforcement
+      const weakReq = () =>
+        handleBankGateway(
+          new Request("http://127.0.0.1:4400/bank/api/auth/register", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-forwarded-for": "10.0.0.51" },
+            body: JSON.stringify({ userId: "cust-weak", password: "password" }),
+          }),
+          new URL("http://127.0.0.1:4400/bank/api/auth/register"),
+        );
+      await weakReq();
+      expect(getActiveAttackSummary().byControl["IT-AC-02"]?.vectors).toContain("WEAK_PASSWORD");
+      applyControlMitigation("IT-AC-02", "tester");
+      remediateSyntheticControl("IT-AC-02");
+      const weakBlocked = await weakReq();
+      expect(weakBlocked.status).toBe(400);
+      expect((await weakBlocked.json()).enforcedBy).toBe("prohori-password-policy");
+
+      // 2. Huge transfer vs balance -> solve -> HTTP 403 freeze
+      const hugeReq = () =>
+        handleBankGateway(
+          new Request("http://127.0.0.1:4400/bank/api/transactions/transfer", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-forwarded-for": "10.0.0.52" },
+            body: JSON.stringify({ clientId: "CLT-99001", amount: 9600, balance: 10000 }),
+          }),
+          new URL("http://127.0.0.1:4400/bank/api/transactions/transfer"),
+        );
+      await hugeReq();
+      expect(getActiveAttackSummary().byControl["FT-TM-02"]?.vectors).toContain("BALANCE_ANOMALY");
+      applyControlMitigation("FT-TM-02", "tester");
+      remediateSyntheticControl("FT-TM-02");
+      const hugeBlocked = await hugeReq();
+      expect(hugeBlocked.status).toBe(403);
+      expect((await hugeBlocked.json()).enforcedBy).toBe("prohori-aml-hold");
+
+      // 3. DDoS flood -> solve -> HTTP 429 rate limit
+      for (let i = 0; i < 16; i++) {
+        await handleBankGateway(
+          new Request("http://127.0.0.1:4400/bank/api/client/search?q=ping", {
+            method: "GET",
+            headers: { "x-forwarded-for": "10.0.0.99" },
+          }),
+          new URL("http://127.0.0.1:4400/bank/api/client/search?q=ping"),
+        );
+      }
+      expect(getActiveAttackSummary().byControl["IT-NS-01"]?.vectors).toContain("DDOS_FLOOD");
+      applyControlMitigation("IT-NS-01", "tester");
+      const ddosBlocked = await handleBankGateway(
+        new Request("http://127.0.0.1:4400/bank/api/client/search?q=ping", {
+          method: "GET",
+          headers: { "x-forwarded-for": "10.0.0.99" },
+        }),
+        new URL("http://127.0.0.1:4400/bank/api/client/search?q=ping"),
+      );
+      expect(ddosBlocked.status).toBe(429);
+      expect(ddosBlocked.headers.get("retry-after")).toBe("30");
+    } finally {
+      clearAllMitigations();
+      resetSyntheticDataset();
+    }
   });
 });

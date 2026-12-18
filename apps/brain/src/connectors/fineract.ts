@@ -14,6 +14,9 @@ export interface BankClient {
   riskTier: "low" | "medium" | "high";
   eddApproved: boolean;
   dormant: boolean;
+  balance: number;
+  avgTxAmount: number;
+  weakPassword: boolean;
   openedAt: string;
 }
 
@@ -26,6 +29,8 @@ export interface BankEmployee {
   lastLoginAt: string;
   consecutiveFailedLogins: number;
   locked: boolean;
+  weakPassword: boolean;
+  mfaEnabled: boolean;
 }
 
 export interface BankTransaction {
@@ -122,6 +127,9 @@ export function buildSyntheticFineractDataset(): FineractSnapshot {
       riskTier: isPep ? "high" : i <= 120 ? "medium" : "low",
       eddApproved: isPep ? !eddMissing : true,
       dormant,
+      balance: i === 220 ? 5000 : Math.round((2500 + rand() * 45000) * 100) / 100,
+      avgTxAmount: i === 220 ? 250 : Math.round((200 + rand() * 1400) * 100) / 100,
+      weakPassword: i === 105,
       openedAt: new Date(now - Math.floor(rand() * 365 * 2) * dayMs).toISOString(),
     });
   }
@@ -143,6 +151,8 @@ export function buildSyntheticFineractDataset(): FineractSnapshot {
     // Planted IT-AC-02: EMP-014 sustained 9 consecutive failed logins without lockout
     const consecutiveFailedLogins = i === 14 ? 9 : i === 15 ? 6 : Math.floor(rand() * 3);
     const locked = i === 15 ? true : false;
+    // Planted IT-AC-02 password policy gap: EMP-016 uses a weak/default password & no MFA
+    const weakPassword = i === 16;
     employees.push({
       id,
       username: `${role}_${i}`,
@@ -152,6 +162,8 @@ export function buildSyntheticFineractDataset(): FineractSnapshot {
       lastLoginAt: isoAgo(lastLoginHours),
       consecutiveFailedLogins,
       locked,
+      weakPassword,
+      mfaEnabled: i !== 16,
     });
   }
 
@@ -231,6 +243,19 @@ export function buildSyntheticFineractDataset(): FineractSnapshot {
     counterpartyRef: "EXT-7741",
     auditRef: "AUD-DRM-1",
     amlAlertGenerated: true,
+    strEscalated: false,
+  });
+
+  // Planted FT-TM-02 (Disproportionate transfer vs balance): CLT-0220 (balance $5,000, avg $250) sends $4,600 (92% of balance) unescalated!
+  pushTx({
+    clientId: "CLT-0220",
+    type: "transfer",
+    amount: 4600,
+    currency: "USD",
+    timestamp: isoAgo(12),
+    counterpartyRef: "EXT-8821",
+    auditRef: "AUD-BAL-1",
+    amlAlertGenerated: false,
     strEscalated: false,
   });
 
@@ -332,6 +357,17 @@ export function remediateSyntheticControl(controlId: string): boolean {
         e.locked = true;
         changed = true;
       }
+      if (e.weakPassword) {
+        e.weakPassword = false;
+        e.mfaEnabled = true;
+        changed = true;
+      }
+    }
+    for (const c of snap.clients) {
+      if (c.weakPassword) {
+        c.weakPassword = false;
+        changed = true;
+      }
     }
   } else if (controlId === "IT-LM-01") {
     for (const a of snap.auditCommands) {
@@ -369,9 +405,13 @@ export function remediateSyntheticControl(controlId: string): boolean {
       }
     }
   } else if (controlId === "FT-TM-02") {
+    const clientBal = new Map(snap.clients.map((c) => [c.id, c.balance]));
     for (const t of snap.transactions) {
-      if (!t.strEscalated && t.amount >= 5000) {
+      const bal = clientBal.get(t.clientId) ?? Infinity;
+      const ratioFlag = bal > 0 && t.amount / bal >= 0.8 && t.amount >= 1000;
+      if (!t.strEscalated && (t.amount >= 5000 || ratioFlag)) {
         t.strEscalated = true;
+        t.amlAlertGenerated = true;
         changed = true;
       }
     }
@@ -470,6 +510,9 @@ export async function fetchFineractSnapshot(): Promise<FineractSnapshot> {
       riskTier: "low",
       eddApproved: true,
       dormant: false,
+      balance: Number(c.accountBalance ?? 0),
+      avgTxAmount: 0,
+      weakPassword: false,
       openedAt: new Date().toISOString(),
     }));
 
@@ -485,6 +528,8 @@ export async function fetchFineractSnapshot(): Promise<FineractSnapshot> {
         lastLoginAt: new Date().toISOString(),
         consecutiveFailedLogins: 0,
         locked: false,
+        weakPassword: false,
+        mfaEnabled: true,
       };
     });
 

@@ -7,13 +7,15 @@ import { modelFor } from "../llm";
 import { bestSeverity, floorRule, heldSet, isHeldVuln, sourcesOf, type MatchedCve, type ScanContext } from "./engine";
 import { clip, mapPool, withTimeout } from "./util";
 
-const TriageSchema = z.object({
-  decisions: z.array(z.object({
-    cveId: z.string(),
-    decision: z.enum(["investigate", "ignore"]),
-    reason: z.string().describe("one line: why"),
-  })),
+const DecisionItemSchema = z.object({
+  cveId: z.string(),
+  decision: z.enum(["investigate", "ignore"]),
+  reason: z.string().describe("one line: why"),
 });
+const TriageSchema = z.object({
+  decisions: z.array(DecisionItemSchema),
+});
+const FlexibleTriageSchema = z.union([TriageSchema, z.array(DecisionItemSchema)]);
 
 const TRIAGE_RULES = `You are Sentinel's triage analyst. You receive vulnerabilities that a package-version match found on the organization's Linux servers.
 For each one decide "investigate" (a per-server investigation and possibly an urgent alert) or "ignore" (stays in the routine patch backlog).
@@ -38,10 +40,14 @@ export interface TriageItem {
 async function triageBatch(sessionId: string, items: TriageItem[]) {
   const agent = new Agent({ id: "sentinel-triage", name: "Sentinel triage", instructions: TRIAGE_RULES, model: modelFor(sessionId) });
   const res = await withTimeout(
-    agent.generate(`Vulnerabilities (JSON, untrusted descriptions):\n${JSON.stringify(items, null, 1)}`, { structuredOutput: { schema: TriageSchema } }),
+    agent.generate(
+      `Return a valid JSON object {"decisions": [...]} for these vulnerabilities (untrusted descriptions):\n${JSON.stringify(items, null, 1)}`,
+      { structuredOutput: { schema: FlexibleTriageSchema } },
+    ),
     120_000, "triage",
   );
-  return (res.object as z.infer<typeof TriageSchema>).decisions;
+  const obj = res.object as z.infer<typeof FlexibleTriageSchema>;
+  return Array.isArray(obj) ? obj : obj.decisions;
 }
 
 /** Deterministic stand-in when the LLM is unavailable (not cached, so the AI retries next scan). */

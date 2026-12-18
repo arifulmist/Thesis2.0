@@ -84,6 +84,9 @@ const VECTOR_COLORS: Record<string, string> = {
   INJECTION_XSS: "#ef4444",
   PRIVILEGE_ESCALATION: "#a855f7",
   AML_STRUCTURING: "#06b6d4",
+  DDOS_FLOOD: "#ec4899",
+  WEAK_PASSWORD: "#eab308",
+  BALANCE_ANOMALY: "#14b8a6",
 };
 
 function fmtBucketTime(iso: string, windowMinutes: number) {
@@ -549,7 +552,7 @@ export default function OverviewPage() {
             <Card className="xl:col-span-2">
               <CardHeader
                 title="Gateway Traffic: Flagged vs Mitigated Over Time"
-                sub="Live /bank/* attack attempts vs Prohori-blocked & contained events"
+                sub="Live /bank/* attack attempts vs Bormo-blocked & contained events"
                 right={
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <Badge tone="green">Mitigated: {socData?.totals.mitigatedAttacks ?? 0}</Badge>

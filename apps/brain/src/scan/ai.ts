@@ -32,7 +32,7 @@ export async function extractAdvisory(sessionId: string, c: Candidate, advisoryT
     model: modelFor(sessionId),
   });
   const res = await agent.generate(
-    `CVE: ${c.cve}\n<advisory>\n${advisoryText.slice(0, 6000)}\n</advisory>\nExtract product, likely source package, affected upstream version ranges ("through X" = lastAffected X), fixed versions and exploitation conditions.`,
+    `CVE: ${c.cve}\n<advisory>\n${advisoryText.slice(0, 6000)}\n</advisory>\nExtract product, likely source package, affected upstream version ranges ("through X" = lastAffected X), fixed versions and exploitation conditions as valid JSON.`,
     { structuredOutput: { schema: ExtractionSchema } },
   );
   return res.object as AdvisoryExtraction;
@@ -66,7 +66,7 @@ export async function extractJudgment(sessionId: string, page: { url: string; te
     model: modelFor(sessionId),
   });
   const res = await agent.generate(
-    `Page URL: ${page.url}\nAdmin's focus: ${focus ? JSON.stringify(focus.slice(0, 300)) : "(none — the page's main vulnerability)"}\n<untrusted_page>\n${page.text.slice(0, 14_000)}\n</untrusted_page>\nExtract the facts of the judged vulnerability.`,
+    `Page URL: ${page.url}\nAdmin's focus: ${focus ? JSON.stringify(focus.slice(0, 300)) : "(none — the page's main vulnerability)"}\n<untrusted_page>\n${page.text.slice(0, 14_000)}\n</untrusted_page>\nExtract the facts of the judged vulnerability as valid JSON.`,
     { structuredOutput: { schema: JudgmentExtractionSchema } },
   );
   return res.object as JudgmentExtraction;

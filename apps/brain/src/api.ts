@@ -2,11 +2,9 @@
 import { handleChatStream } from "@mastra/ai-sdk";
 import { RequestContext } from "@mastra/core/request-context";
 import { createUIMessageStreamResponse } from "ai";
-import type {
-  ChatThreadSummary, EnrollResponse, FindingStatus, HostDetailResponse, Settings, StatusResponse, WildCve,
-} from "@prohori/shared";
+import { ACTION_TYPES, type ActionType, type ChatThreadSummary, type EnrollResponse, type FindingStatus, type HostDetailResponse, type Settings, type StatusResponse, type WildCve } from "@prohori/shared";
 import {
-  audit, createHost, getAction, saveAction, findingTotals, getFinding, getHostRow, getInventory,
+  audit, createHost, DEFAULT_AUTONOMOUS_POLICY, getAction, saveAction, findingTotals, getFinding, getHostRow, getInventory,
   getReport, getSettings, holdState, hostSummary, listActions, listAudit, listFindings, listHostRows, listReports, saveSettings,
   touchChatThread, getProfile, upsertChatThreadIfMissing, listChatThreads, getJudgment, listJudgments,
 } from "./db";
@@ -79,6 +77,28 @@ function validateSettings(p: any): Partial<Settings> {
   if (p.cveScanEnabled !== undefined) {
     if (typeof p.cveScanEnabled !== "boolean") throw new HttpError(400, "cveScanEnabled must be a boolean");
     out.cveScanEnabled = p.cveScanEnabled;
+  }
+  if (p.autonomous !== undefined) {
+    if (!p.autonomous || typeof p.autonomous !== "object") throw new HttpError(400, "autonomous must be an object");
+    const cur = getSettings().autonomous ?? DEFAULT_AUTONOMOUS_POLICY;
+    const ap = p.autonomous;
+    const allowedActions = Array.isArray(ap.allowedActions)
+      ? (ap.allowedActions.filter((a: unknown): a is ActionType => typeof a === "string" && (ACTION_TYPES as string[]).includes(a)))
+      : cur.allowedActions;
+    const allowedHosts = Array.isArray(ap.allowedHosts)
+      ? ap.allowedHosts.map((h: unknown) => String(h).trim()).filter(Boolean)
+      : cur.allowedHosts;
+    const minPriority = ap.minPriority === "critical" || ap.minPriority === "high" || ap.minPriority === "medium"
+      ? ap.minPriority
+      : cur.minPriority;
+    out.autonomous = {
+      enabled: typeof ap.enabled === "boolean" ? ap.enabled : cur.enabled,
+      allowedActions,
+      allowedHosts: allowedHosts.length ? allowedHosts : ["*"],
+      minPriority,
+      requireKev: typeof ap.requireKev === "boolean" ? ap.requireKev : cur.requireKev,
+      allowPartialOnNoFix: typeof ap.allowPartialOnNoFix === "boolean" ? ap.allowPartialOnNoFix : cur.allowPartialOnNoFix,
+    };
   }
   return out;
 }

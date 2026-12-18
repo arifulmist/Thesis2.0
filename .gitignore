@@ -1,5 +1,6 @@
 node_modules
-docs/
+docs/*
+!docs/SCENARIOS.md
 .env
 *.db
 *.db-*
@@ -9,3 +10,5 @@ apps/daemon/bin
 .mastra
 tsconfig.tsbuildinfo
 apps/web/AGENTS.md
+__pycache__/
+*.pyc

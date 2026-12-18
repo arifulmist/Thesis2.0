@@ -1,8 +1,8 @@
-# Prohori — AI-Based Continuous Compliance Monitoring & Explainable Risk Scoring
+# Bormo — AI-Based Continuous Compliance Monitoring & Explainable Risk Scoring
 
-**Continuous FinTech compliance monitoring, explainable mathematical risk scoring, agentic evidence collection, live attack containment, and vulnerability exposure triage.**
+**Continuous FinTech compliance monitoring, explainable mathematical risk scoring, agentic evidence collection, bounded autonomous zero-day containment, and vulnerability exposure triage.**
 
-Prohori combines a continuous cybersecurity & financial compliance platform (**Phase 1 Traditional Mode A** + **Phase 2 Agentic AI Mode B**) with an asset-level SOC Command Center, a live banking gateway attack sensor (`/bank/*`), and **Sentinel**, an AI security analyst backed by deterministic guardrails and human-in-the-loop approvals.
+Bormo combines a continuous cybersecurity & financial compliance platform (**Phase 1 Traditional Mode A** + **Phase 2 Agentic AI Mode B**) with an asset-level SOC Command Center, a live banking gateway attack sensor (`/bank/*`), and **Sentinel**, an AI security analyst backed by deterministic guardrails, configurable autonomous bounds, and human-in-the-loop approvals.
 
 ---
 
@@ -126,7 +126,7 @@ bun run web
 ```
 *(For production builds use `bun run web:prod`. Docker lab targets remain optionally available via `bun run targets:up` and `./start-demo.sh`.)*
 
-Open **[http://localhost:3000](http://localhost:3000)** and sign in with your configured admin user (defaults in `.env.example`: `zamil` / `prohori-admin`).
+Open **[http://localhost:3000](http://localhost:3000)** and sign in with your configured admin user (defaults in `.env.example`: `ariful` / `prohori-admin`).
 
 ### 3. Run a Continuous External Attack & Mitigation Demo
 1. Open **[http://localhost:3000/compliance](http://localhost:3000/compliance)** and **[http://localhost:3000](http://localhost:3000)**.

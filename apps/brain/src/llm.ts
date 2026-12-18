@@ -16,9 +16,23 @@ let fastRr = 0;
 function buildPool(): ProviderEntry[] {
   const pool: ProviderEntry[] = [];
 
-  // Put fast Groq + Gemini keys in the primary tier, interleaving across both providers
-  const maxFast = Math.max(env.llm.groqKeys.length, env.llm.geminiKeys.length);
+  // Put fast SandBase + Groq + Gemini keys in the primary tier, interleaving across providers
+  const maxFast = Math.max(env.llm.sandbaseKeys.length, env.llm.groqKeys.length, env.llm.geminiKeys.length);
   for (let i = 0; i < maxFast; i++) {
+    const sbKey = env.llm.sandbaseKeys[i];
+    if (sbKey) {
+      pool.push({
+        id: `sandbase-${i + 1}`,
+        tier: "fast",
+        label: `SandBase #${i + 1} (${env.llm.sandbaseModel})`,
+        createModel: () =>
+          createOpenAICompatible({
+            name: "sandbase",
+            baseURL: "https://api.sandbase.ai/v1",
+            apiKey: sbKey,
+          })(env.llm.sandbaseModel),
+      });
+    }
     const gsk = env.llm.groqKeys[i];
     if (gsk) {
       pool.push({
@@ -62,6 +76,7 @@ function buildPool(): ProviderEntry[] {
   if (
     pool.length === 0 ||
     (!env.llm.openrouterKeys.includes(env.llm.apiKey) &&
+      !env.llm.sandbaseKeys.includes(env.llm.apiKey) &&
       !env.llm.geminiKeys.includes(env.llm.apiKey) &&
       !env.llm.groqKeys.includes(env.llm.apiKey))
   ) {
@@ -147,7 +162,7 @@ export function modelFor(sessionId: string) {
         const abortSignal = options?.abortSignal
           ? AbortSignal.any([options.abortSignal, timeoutSignal])
           : timeoutSignal;
-        const cleanOptions = entry.id.startsWith("groq-") ? stripReasoningFromPrompt(options) : options;
+        const cleanOptions = entry.id.startsWith("groq-") || entry.id.startsWith("sandbase-") ? stripReasoningFromPrompt(options) : options;
         return await model[opName]({ ...cleanOptions, abortSignal });
       } catch (err) {
         if (options?.abortSignal?.aborted) throw err;

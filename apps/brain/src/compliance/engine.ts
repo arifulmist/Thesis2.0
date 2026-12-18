@@ -56,18 +56,21 @@ function evaluateRule(control: ComplianceControl, records: EvidenceRecord[]): Ru
 
     case "IT-AC-02": {
       const brute = num(p.unlockedBruteForceCount);
+      const weakPw = num(p.weakPasswordCount);
       const sshRoot = num(p.sshRootLoginPermitted);
-      const violations = brute + sshRoot;
+      const violations = brute + weakPw + sshRoot;
       const entities = [
         ...((p.unlockedBruteForceAccounts as any[] | undefined) ?? []).map((x) => `${x.id} (${x.username}, ${x.consecutiveFailedLogins} failed logins)`),
+        ...((p.weakPasswordAccounts as any[] | undefined) ?? []).map((x) => `${x.id} (${x.name}, weak password policy)`),
         ...((p.sshIssues as any[] | undefined) ?? []).map((x) => `${x.hostName} (${x.directive}=${x.value})`),
       ];
       return {
-        status: violations === 0 ? "Compliant" : brute > 0 && sshRoot > 0 ? "Non-Compliant" : "Non-Compliant",
+        status: violations === 0 ? "Compliant" : "Non-Compliant",
         violationCount: violations,
         affectedEntities: entities,
         ruleTrace: [
           `unlockedBruteForceCount (>5 failed logins without lockout) = ${brute}.`,
+          `weakPasswordCount (weak password / missing MFA) = ${weakPw}.`,
           `sshRootLoginPermitted across ${num(p.sshHostsChecked)} hosts = ${sshRoot}.`,
         ],
       };
@@ -248,16 +251,23 @@ function evaluateRule(control: ComplianceControl, records: EvidenceRecord[]): Ru
 
     case "FT-TM-02": {
       const count = num(p.unescalatedVelocityAnomalies);
-      const entities = ((p.unescalatedTx as any[] | undefined) ?? []).map(
-        (t) => `${t.id} (dormant ${t.clientId}, $${t.amount})`,
-      );
+      const balCount = num(p.balanceAnomalyCount);
+      const totalViolations = count + balCount;
+      const entities = [
+        ...((p.unescalatedTx as any[] | undefined) ?? []).map(
+          (t) => `${t.id} (dormant ${t.clientId}, $${t.amount})`,
+        ),
+        ...((p.balanceAnomalies as any[] | undefined) ?? []).map(
+          (b) => `${b.id} (${b.clientId}, $${b.amount} / bal $${b.balance} = ${b.ratioPct}%)`,
+        ),
+      ];
       return {
-        status: count === 0 ? "Compliant" : "Non-Compliant",
-        violationCount: count,
+        status: totalViolations === 0 ? "Compliant" : "Non-Compliant",
+        violationCount: totalViolations,
         affectedEntities: entities,
         ruleTrace: [
           `Monitored ${num(p.dormantClientsMonitored)} dormant accounts for high-value reactivation.`,
-          `unescalatedVelocityAnomalies = ${count} (FATF Rec. 20 requires prompt STR escalation).`,
+          `unescalatedVelocityAnomalies = ${count}; balanceAnomalyCount (>=80% of balance or overdraft) = ${balCount}.`,
         ],
       };
     }
