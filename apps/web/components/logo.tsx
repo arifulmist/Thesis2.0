@@ -21,7 +21,7 @@ export function Logo() {
     <div className="flex items-center gap-2.5">
       <ShieldMark />
       <div className="leading-tight">
-        <div className="font-display text-[18px] text-white">Prohori</div>
+        <div className="font-display text-[18px] text-white">Bormo</div>
       </div>
     </div>
   );

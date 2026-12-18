@@ -130,6 +130,13 @@ export async function collectAgenticEvidence(
               username: e.username,
               consecutiveFailedLogins: e.consecutiveFailedLogins,
             })),
+            weakPasswordCount:
+              banking.employees.filter((e) => e.weakPassword).length +
+              banking.clients.filter((c) => c.weakPassword).length,
+            weakPasswordAccounts: [
+              ...banking.employees.filter((e) => e.weakPassword).map((e) => ({ id: e.id, name: e.username, kind: "employee" })),
+              ...banking.clients.filter((c) => c.weakPassword).map((c) => ({ id: c.id, name: c.displayName, kind: "client" })),
+            ],
             ...atkFor("IT-AC-02"),
           },
         },
@@ -217,9 +224,27 @@ export async function collectAgenticEvidence(
         }
       }
       const dormantClientIds = new Set(banking.clients.filter((c) => c.dormant).map((c) => c.id));
+      const clientById = new Map(banking.clients.map((c) => [c.id, c]));
       const unescalatedAnomalies = banking.transactions.filter(
         (t) => dormantClientIds.has(t.clientId) && t.amount >= 5000 && !t.strEscalated,
       );
+      const balanceAnomalies = banking.transactions
+        .filter((t) => {
+          if (t.strEscalated) return false;
+          const cl = clientById.get(t.clientId);
+          if (!cl || !(cl.balance > 0)) return false;
+          return t.amount > cl.balance || (t.amount / cl.balance >= 0.8 && t.amount >= 1000);
+        })
+        .map((t) => {
+          const cl = clientById.get(t.clientId)!;
+          return {
+            id: t.id,
+            clientId: t.clientId,
+            amount: t.amount,
+            balance: cl.balance,
+            ratioPct: Math.round((t.amount / cl.balance) * 100),
+          };
+        });
 
       return recordObservation(
         "queryBankTransactions",
@@ -250,6 +275,9 @@ export async function collectAgenticEvidence(
               amount: t.amount,
               timestamp: t.timestamp,
             })),
+            balanceAnomalyCount: balanceAnomalies.length,
+            balanceAnomalies,
+            ...atkFor("FT-TM-02"),
           },
         },
       );
@@ -381,6 +409,7 @@ export async function collectAgenticEvidence(
             hostsInspected: inventories.length,
             exposedInternalPortsCount: exposedInternalPorts.length,
             exposedInternalPorts,
+            ...atkFor("IT-NS-01"),
           },
           host_vulnerability_findings: {
             monitoredHosts: hosts.length,

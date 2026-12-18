@@ -26,17 +26,17 @@ function safeEqual(a: string, b: string): boolean {
 const b64u = (s: string) => btoa(String.fromCharCode(...enc.encode(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64u = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
 
-/** Admin accounts from ADMIN_USERS="zamil:pw,nusrat:pw"; falls back to "admin" / ADMIN_PASSWORD. */
+/** Admin accounts from ADMIN_USERS="ariful:pw,nusrat:pw"; falls back to "admin" / ADMIN_PASSWORD. */
 export function adminUsers(): Map<string, string> {
   const users = new Map<string, string>();
   for (const entry of (process.env.ADMIN_USERS ?? "").split(",")) {
     const i = entry.indexOf(":");
     if (i <= 0) continue;
-    const u = entry.slice(0, i).trim();
+    const u = entry.slice(0, i).trim().toLowerCase();
     const p = entry.slice(i + 1).trim();
     if (u && p) users.set(u, p);
   }
-  if (users.size === 0 && process.env.ADMIN_PASSWORD) users.set("admin", process.env.ADMIN_PASSWORD);
+  if (users.size === 0 && process.env.ADMIN_PASSWORD) users.set("ariful", process.env.ADMIN_PASSWORD);
   return users;
 }
 
@@ -61,7 +61,7 @@ export async function verifySessionToken(token: string | undefined | null): Prom
 }
 
 export async function checkCredentials(username: string, password: string): Promise<boolean> {
-  const expected = adminUsers().get(username);
+  const expected = adminUsers().get(username.trim().toLowerCase());
   // Always do the HMAC work so timing doesn't reveal which usernames exist.
   const a = await hmacHex(`pw:${password}`);
   const b = await hmacHex(`pw:${expected ?? "\u0000no-such-user"}`);

@@ -185,11 +185,26 @@ export interface ActionRecord {
   progress: { phase: "applying" | "rolling_back" | "rechecking" | "done"; since: string; resultAt: string | null } | null;
 }
 
+export interface AutonomousPolicy {
+  enabled: boolean;
+  /** Allow-listed action types permitted to execute without waiting for human click */
+  allowedActions: import("./actions").ActionType[];
+  /** Host IDs permitted for autonomous action, or ["*"] for all online assessable hosts */
+  allowedHosts: string[];
+  /** Minimum finding severity required for autonomous action */
+  minPriority: "critical" | "high" | "medium";
+  /** Require CVE to appear in CISA KEV before autonomous execution */
+  requireKev: boolean;
+  /** Allow interim zero-day mitigations (nginx/config directives) when no fixed build exists */
+  allowPartialOnNoFix: boolean;
+}
+
 export interface Settings {
   reportEmails: string[];
   scanIntervalSec: number;   // demo default 45
   wildRefreshSec: number;    // default 900
   cveScanEnabled: boolean;   // demo gate: no CVE scanning/findings until switched on (reset switches it off)
+  autonomous?: AutonomousPolicy;
 }
 
 export interface AuditEvent {

@@ -278,6 +278,7 @@ export async function fetchXbankLiveBundle(): Promise<XbankLiveBundle> {
           ? "verified"
           : !kyc ? "missing" : "pending";
       const acctNo = String(u.accounts?.[0]?.accountNumber ?? u.userId ?? cid);
+      const balance = Number(u.accounts?.[0]?.balance ?? 0);
       return {
         id: cid,
         accountNo: acctNo,
@@ -288,6 +289,9 @@ export async function fetchXbankLiveBundle(): Promise<XbankLiveBundle> {
         riskTier: "low",
         eddApproved: true,
         dormant: String(u.status ?? "").toLowerCase() === "dormant",
+        balance,
+        avgTxAmount: Math.max(100, Math.round(balance * 0.1)),
+        weakPassword: Boolean(u.weakPassword),
         openedAt: fbTimeToIso(u.createdAt),
       };
     });
@@ -309,6 +313,8 @@ export async function fetchXbankLiveBundle(): Promise<XbankLiveBundle> {
         lastLoginAt: fbTimeToIso(u.lastLoginAt),
         consecutiveFailedLogins: Number(u.failedLoginCount ?? 0),
         locked: Boolean(u.locked),
+        weakPassword: Boolean(u.weakPassword) || (String(u.userId ?? "").length > 0 && String(u.userId) === String(password)),
+        mfaEnabled: Boolean(u.mfaEnabled),
       };
     });
 

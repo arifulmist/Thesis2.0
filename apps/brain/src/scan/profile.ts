@@ -155,7 +155,7 @@ export async function analyseAdvisory(sessionId: string, c: Candidate, hostsCont
   const structurer = new Agent({ id: "sentinel-profile-writer", name: "Sentinel profile writer", instructions: STRUCTURE_RULES, model: modelFor(sessionId) });
   const excerpt = fetched.filter((f) => f.text).map((f) => `<page url="${f.url}">\n${clip(f.text, 5000)}\n</page>`).join("\n");
   const res = await withTimeout(
-    structurer.generate(`${base}\n\n<analyst_notes>\n${clip(notes.text, 8000)}\n</analyst_notes>\n\n<untrusted_pages>\n${excerpt}\n</untrusted_pages>\n\nFacts an investigator can check on a host: ${CHECKABLE_FACTS}.\n\nProduce the ThreatProfile.`, {
+    structurer.generate(`${base}\n\n<analyst_notes>\n${clip(notes.text, 8000)}\n</analyst_notes>\n\n<untrusted_pages>\n${excerpt}\n</untrusted_pages>\n\nFacts an investigator can check on a host: ${CHECKABLE_FACTS}.\n\nReturn the ThreatProfile as valid JSON.`, {
       structuredOutput: { schema: ProfileSchema },
     }),
     120_000, "profile structuring",

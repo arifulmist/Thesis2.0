@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { EnrollResponse, Settings, StatusResponse } from "@prohori/shared";
-import { Copy, ExternalLink, FlaskConical, Mail, Plus, Power, RotateCcw, Save, Server, Settings as SettingsIcon, Sparkles, Trash2 } from "lucide-react";
+import { ACTION_TYPES, type ActionType, type AutonomousPolicy, type EnrollResponse, type Settings, type StatusResponse } from "@prohori/shared";
+import { Bot, Copy, ExternalLink, FlaskConical, Mail, Plus, Power, RotateCcw, Save, Server, Settings as SettingsIcon, Sparkles } from "lucide-react";
 import { Badge, Button, Card, CardHeader, ErrorBanner, Input, PageHeader, Skeleton } from "@/components/ui";
 import { api, refreshAllPolls, usePoll } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -115,7 +115,7 @@ function EnrollForm() {
 
   return (
     <Card>
-      <CardHeader title="Add Asset" icon={<Server className="size-4 text-blue-400" />} sub="Generates an asset ID and a one-time enrollment token for the Prohori daemon" />
+      <CardHeader title="Add Asset" icon={<Server className="size-4 text-blue-400" />} sub="Generates an asset ID and a one-time enrollment token for the Bormo daemon" />
       <div className="space-y-3 p-4">
         <form onSubmit={enroll} className="flex gap-2">
           <Input placeholder="Display name, e.g. bank-web-03" value={name} onChange={(e) => setName(e.target.value)} />
@@ -260,13 +260,201 @@ function DemoPanel() {
   );
 }
 
+const ACTION_LABELS: Record<ActionType, string> = {
+  firewall_port: "Close Exposed Port (firewall_port)",
+  nginx_block_multipart: "Block Nginx Multipart (nginx_block_multipart)",
+  set_php_directive: "Harden php.ini Directive (set_php_directive)",
+  set_config_directive: "Set Config Directive / SSHD (set_config_directive)",
+  upgrade_packages: "Upgrade Vulnerable Packages (upgrade_packages)",
+  restart_service: "Restart Service (restart_service)",
+};
+
+function AutonomousPolicyCard() {
+  const { data, error, refresh } = usePoll<Settings>("/settings", 0);
+  const status = usePoll<StatusResponse>("/status", 15000);
+  const [policy, setPolicy] = useState<AutonomousPolicy | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useFlash();
+
+  useEffect(() => {
+    if (data?.autonomous && !policy) setPolicy(data.autonomous);
+  }, [data, policy]);
+
+  async function savePolicy() {
+    if (!policy) return;
+    setSaving(true);
+    try {
+      const updated = await api<Settings>("/settings", { method: "PUT", json: { autonomous: policy } });
+      if (updated.autonomous) setPolicy(updated.autonomous);
+      await refresh();
+      setMsg({ ok: true, text: "Autonomous bounds saved" });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function toggleAction(t: ActionType) {
+    if (!policy) return;
+    const has = policy.allowedActions.includes(t);
+    setPolicy({
+      ...policy,
+      allowedActions: has ? policy.allowedActions.filter((x) => x !== t) : [...policy.allowedActions, t],
+    });
+  }
+
+  function toggleHost(hostId: string) {
+    if (!policy) return;
+    if (hostId === "*") {
+      setPolicy({ ...policy, allowedHosts: ["*"] });
+      return;
+    }
+    const base = policy.allowedHosts.filter((h) => h !== "*");
+    const next = base.includes(hostId) ? base.filter((h) => h !== hostId) : [...base, hostId];
+    setPolicy({ ...policy, allowedHosts: next.length ? next : ["*"] });
+  }
+
+  return (
+    <Card className="xl:col-span-2">
+      <CardHeader
+        title="Bounded Autonomous Mode (Zero-Day & CVE Containment)"
+        icon={<Bot className="size-4 text-emerald-400" />}
+        sub="Pre-authorized security bounds for immediate automatic containment when no analyst is online"
+        right={
+          policy && (
+            <Badge tone={policy.enabled ? "green" : "gray"}>
+              {policy.enabled ? "AUTONOMOUS ACTIVE" : "HUMAN APPROVAL REQUIRED"}
+            </Badge>
+          )
+        }
+      />
+      <div className="space-y-4 p-4 text-sm">
+        <ErrorBanner error={error} />
+        {!policy ? (
+          <Skeleton className="h-32" />
+        ) : (
+          <>
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-line bg-bg px-4 py-3">
+              <div>
+                <div className="font-medium text-white">Enable Autonomous Containment Within Bounds</div>
+                <div className="text-xs text-muted">
+                  Only confirmed Exposed findings matching severity, KEV, host, and action rules below are auto-executed (with snapshot rollback + Audit Log entry).
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={policy.enabled}
+                onChange={(e) => setPolicy({ ...policy, enabled: e.target.checked })}
+                className="size-4 accent-emerald-500"
+              />
+            </label>
+
+            <div className="grid gap-4 md:grid-cols-3">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-dim">Minimum Priority</label>
+                <select
+                  value={policy.minPriority}
+                  onChange={(e) => setPolicy({ ...policy, minPriority: e.target.value as AutonomousPolicy["minPriority"] })}
+                  className="h-9 w-full rounded-lg border border-line-2 bg-bg px-3 text-sm text-fg"
+                >
+                  <option value="critical">Critical only</option>
+                  <option value="high">High &amp; Critical</option>
+                  <option value="medium">Medium, High &amp; Critical</option>
+                </select>
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-line bg-bg px-3 py-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={policy.requireKev}
+                  onChange={(e) => setPolicy({ ...policy, requireKev: e.target.checked })}
+                  className="size-4 accent-blue-500"
+                />
+                <span>Require CISA KEV listing (disable for brand-new zero-days)</span>
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-line bg-bg px-3 py-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={policy.allowPartialOnNoFix}
+                  onChange={(e) => setPolicy({ ...policy, allowPartialOnNoFix: e.target.checked })}
+                  className="size-4 accent-blue-500"
+                />
+                <span>Allow zero-day partial mitigations when no patch exists</span>
+              </label>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-1.5 rounded-lg border border-line bg-bg p-3">
+                <div className="text-xs font-semibold uppercase tracking-wider text-dim">Permitted Actions</div>
+                {ACTION_TYPES.map((t) => (
+                  <label key={t} className="flex cursor-pointer items-center gap-2 text-xs text-fg">
+                    <input
+                      type="checkbox"
+                      checked={policy.allowedActions.includes(t)}
+                      onChange={() => toggleAction(t)}
+                      className="size-3.5 accent-emerald-500"
+                    />
+                    <span className="font-mono">{ACTION_LABELS[t]}</span>
+                  </label>
+                ))}
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-line bg-bg p-3">
+                <div className="text-xs font-semibold uppercase tracking-wider text-dim">Permitted Hosts</div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleHost("*")}
+                    className={cn(
+                      "rounded-md border px-2.5 py-1 font-mono text-xs",
+                      policy.allowedHosts.includes("*") ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200" : "border-line text-muted",
+                    )}
+                  >
+                    * (All online hosts)
+                  </button>
+                  {(status.data?.hosts ?? []).map((h) => {
+                    const active = !policy.allowedHosts.includes("*") && policy.allowedHosts.includes(h.id);
+                    return (
+                      <button
+                        key={h.id}
+                        type="button"
+                        onClick={() => toggleHost(h.id)}
+                        className={cn(
+                          "rounded-md border px-2.5 py-1 font-mono text-xs",
+                          active ? "border-blue-500/50 bg-blue-500/15 text-blue-200" : "border-line text-muted",
+                        )}
+                      >
+                        {h.name} ({h.id})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <Button variant="primary" onClick={savePolicy} loading={saving}>
+                <Save className="size-4" /> Save Autonomous Policy
+              </Button>
+              <Flash msg={msg} />
+            </div>
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 export default function SettingsPage() {
   return (
     <>
-      <PageHeader title="Settings" icon={<SettingsIcon className="size-6 text-blue-400" />} sub="Monitoring schedule and asset enrollment" />
+      <PageHeader title="Settings" icon={<SettingsIcon className="size-6 text-blue-400" />} sub="Monitoring schedule, bounded autonomous mode, and asset enrollment" />
       <div className="grid gap-5 xl:grid-cols-2">
         <SettingsForm />
         <EnrollForm />
+        <AutonomousPolicyCard />
       </div>
     </>
   );

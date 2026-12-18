@@ -9,6 +9,7 @@ import type { ActionType, Finding } from "@prohori/shared";
 import { audit, getFindingByKey, getSettings, listFindings, newId, nowIso, saveFinding, saveReport, getFinding } from "../db";
 import { sendReportEmail } from "../mailer";
 import { closeObsoleteProposals, hasEquivalentAction, markRechecked, proposeAction } from "../actions";
+import { maybeAutoApproveAction } from "../autonomous";
 import { extractAdvisory, writeReport } from "./ai";
 import {
   buildCandidates, buildEvidence, buildFinding, evidenceHash, heldSet, priorityLabel, statusLabel, loadHosts, matchedCves, needsTextPath, osvMatch,
@@ -247,7 +248,7 @@ const reportStep = createStep({
     const atRisk = new Set(groups.flatMap((g) => g.findings.map((f) => f.hostId)));
     const exposedN = new Set(groups.flatMap((g) => g.findings.filter((f) => f.status === "exposed").map((f) => f.hostId))).size;
     const kev = groups.some((g) => g.candidate.kev);
-    const title = `[Prohori Sentinel] ${kev && exposedN ? "URGENT: " : ""}${cves.join(", ")} — ${exposedN} host(s) exposed, ${atRisk.size} host(s) need upgrade`;
+    const title = `[Bormo Sentinel] ${kev && exposedN ? "URGENT: " : ""}${cves.join(", ")} — ${exposedN} host(s) exposed, ${atRisk.size} host(s) need upgrade`;
 
     // Off the critical path: the scan finishes once findings + proposals are saved; the AI report (~1 min) is
     // written and emailed in the background. A reset meanwhile cancels the scan context, so nothing is saved.
@@ -307,12 +308,18 @@ const reportStep = createStep({
  *  Returns the number of new proposals. Also used by "Track as findings". */
 export function proposeFixesFor(f: Finding, notes: string[]): number {
   let n = 0;
-  const propose = (type: ActionType, params: Record<string, unknown>, reason: string) => {
+  const propose = (
+    type: ActionType,
+    params: Record<string, unknown>,
+    reason: string,
+    isPartial = false,
+  ) => {
     // don't re-propose what an admin rejected or revised away (rolled_back may be re-proposed)
     if (hasEquivalentAction(f.hostId, type, params, ["pending", "approved", "running", "applied", "rejected", "superseded"])) return;
     try {
-      proposeAction({ hostId: f.hostId, findingId: f.id, type, params, proposedBy: "agent", reason });
+      const act = proposeAction({ hostId: f.hostId, findingId: f.id, type, params, proposedBy: "agent", reason });
       n++;
+      maybeAutoApproveAction(f, act, notes, isPartial);
     } catch (e) {
       notes.push(`propose ${type} failed: ${(e as Error).message}`);
     }
@@ -321,17 +328,29 @@ export function proposeFixesFor(f: Finding, notes: string[]): number {
   const why = blockReason(f.hostId);
   if (why) { notes.push(`no proposals for ${f.evidence.hostName}: cannot be assessed (${why})`); return 0; }
   const plan = f.investigation?.remediationPlan ?? [];
-  // (a) the plan's immediate containment, if Sentinel found an allowed action for it (already validated in code)
+  // (a) the complete fix (package list filled by code from the inventory)
+  const fix = plan.find((p) => p.kind === "fix" && p.actionType === "upgrade_packages" && p.params);
+  if (fix && f.package?.fixedVersion) {
+    propose("upgrade_packages", fix.params!,
+      `${f.evidence.hostName} is exposed to ${f.cveId}${f.inKev ? " (CISA KEV)" : ""}: ${f.package.name} ${f.package.installedVersion} is vulnerable and reachable. Upgrading to ${f.package.fixedVersion} is the complete fix.`);
+  }
+  // (b) the plan's immediate containment, if Sentinel found an allowed action for it (already validated in code)
   const containment = plan.find((p) => p.kind === "containment" && p.actionType && p.params);
   if (containment) {
     propose(containment.actionType as ActionType, containment.params!,
       `Immediate containment for ${f.cveId} on ${f.evidence.hostName}: ${containment.summary.replace(/\.$/, "")}. Trade-off: ${containment.tradeoff} Not a fix — the upgrade is still required.`);
   }
-  // (b) the complete fix (package list filled by code from the inventory)
-  const fix = plan.find((p) => p.kind === "fix" && p.actionType === "upgrade_packages" && p.params);
-  if (fix && f.package?.fixedVersion) {
-    propose("upgrade_packages", fix.params!,
-      `${f.evidence.hostName} is exposed to ${f.cveId}${f.inKev ? " (CISA KEV)" : ""}: ${f.package.name} ${f.package.installedVersion} is vulnerable and reachable. Upgrading to ${f.package.fixedVersion} is the complete fix.`);
+  // (c) zero-day / non-firewallable partial mitigations (e.g. nginx_block_multipart, LoginGraceTime 0)
+  if (!f.package?.fixedVersion || !containment) {
+    const partial = plan.find((p) => p.kind === "partial" && p.actionType && p.params);
+    if (partial) {
+      propose(
+        partial.actionType as ActionType,
+        partial.params!,
+        `Zero-day / interim mitigation for ${f.cveId} on ${f.evidence.hostName}: ${partial.summary.replace(/\.$/, "")}. Trade-off: ${partial.tradeoff}`,
+        true,
+      );
+    }
   }
   return n;
 }

@@ -36,8 +36,15 @@ export interface LiveAttackEvent {
   id: string;
   at: string;
   sourceIp: string;
-  vector: "BRUTE_FORCE" | "INJECTION_XSS" | "PRIVILEGE_ESCALATION" | "AML_STRUCTURING";
-  controlId: "IT-AC-01" | "IT-AC-02" | "IT-DP-01" | "FT-TM-01";
+  vector:
+    | "BRUTE_FORCE"
+    | "INJECTION_XSS"
+    | "PRIVILEGE_ESCALATION"
+    | "AML_STRUCTURING"
+    | "DDOS_FLOOD"
+    | "WEAK_PASSWORD"
+    | "BALANCE_ANOMALY";
+  controlId: "IT-AC-01" | "IT-AC-02" | "IT-DP-01" | "IT-NS-01" | "FT-TM-01" | "FT-TM-02";
   method: string;
   targetPath: string;
   payloadPreview: string;
@@ -65,17 +72,42 @@ export interface ActiveAttackSummary {
 }
 
 const INJECTION_PAT = /('|\bOR\b\s+1\s*=\s*1|UNION\s+SELECT|<script|javascript:|\.\.\/|;\s*DROP\s+TABLE)/i;
-const loginBurstTimestamps: number[] = [];
+const loginBurstByUser = new Map<string, number[]>();
 const txBurstTimestamps: number[] = [];
+const ipFloodTimestamps = new Map<string, number[]>();
+
+export function isWeakPassword(password: string, userId?: string | null): string | null {
+  const pw = password.trim();
+  if (!pw) return "empty_password";
+  if (userId && pw.toLowerCase() === userId.trim().toLowerCase()) return "equals_user_id";
+  if (pw.length < 12) return `too_short (${pw.length} < 12 chars)`;
+  if (/^\d+$/.test(pw)) return "numeric_only";
+  if (/^(password|123456|qwerty|admin|welcome|letmein)/i.test(pw)) return "common_dictionary_password";
+  const classes = [/[a-z]/.test(pw), /[A-Z]/.test(pw), /\d/.test(pw), /[^A-Za-z0-9]/.test(pw)].filter(Boolean).length;
+  if (classes < 3) return "insufficient_character_complexity";
+  return null;
+}
+
+function extractJsonField(payload: string, field: string): string | null {
+  const re = new RegExp(`"${field}"\\s*:\\s*"([^"]+)"`, "i");
+  const m = payload.match(re);
+  return m?.[1] ?? null;
+}
+
+function extractJsonNumber(payload: string, field: string): number | null {
+  const re = new RegExp(`"${field}"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)`, "i");
+  const m = payload.match(re);
+  return m?.[1] !== undefined ? Number(m[1]) : null;
+}
 
 function extractTargetFromPayload(vector: string, payload: string): string | null {
-  if (vector === "BRUTE_FORCE") {
-    const m = payload.match(/"userId"\s*:\s*"([^"]+)"/i);
-    if (m?.[1] && !/['"<>]|--|\bOR\b/i.test(m[1])) return m[1];
+  if (vector === "BRUTE_FORCE" || vector === "WEAK_PASSWORD") {
+    const uid = extractJsonField(payload, "userId") ?? payload.match(/\buserId=([^\s,]+)/i)?.[1] ?? null;
+    if (uid && !/['"<>]|--|\bOR\b/i.test(uid)) return uid;
   }
-  if (vector === "AML_STRUCTURING") {
-    const m = payload.match(/"clientId"\s*:\s*"([^"]+)"/i);
-    if (m?.[1]) return m[1];
+  if (vector === "AML_STRUCTURING" || vector === "BALANCE_ANOMALY") {
+    const cid = extractJsonField(payload, "clientId") ?? payload.match(/\bclientId=([^\s,]+)/i)?.[1] ?? null;
+    if (cid) return cid;
   }
   return null;
 }
@@ -190,17 +222,35 @@ export function applyControlMitigation(controlId: string, actor: string): {
 
   if (controlId === "IT-AC-02") {
     const targets = info?.targets.length ? info.targets : ["00003"];
-    for (const userId of targets) {
-      upsertRule("lock_account", userId, `Locked brute-forced account userId=${userId} on banking gateway`);
+    const hasBrute = info?.vectors.includes("BRUTE_FORCE") ?? true;
+    const hasWeakPw = info?.vectors.includes("WEAK_PASSWORD") ?? false;
+    if (hasBrute) {
+      for (const userId of targets) {
+        upsertRule("lock_account", userId, `Locked brute-forced account userId=${userId} on banking gateway`);
+      }
     }
+    upsertRule(
+      "enforce_password_policy",
+      "all",
+      hasWeakPw
+        ? "Enforced strong 12+ char complexity password policy on /bank/api/auth/register & /password"
+        : "Hardened password complexity policy alongside account lockout on banking gateway",
+    );
   } else if (controlId === "IT-DP-01") {
-    upsertRule("block_injection_waf", "all", "Enabled Prohori WAF SQLi/XSS payload blocking rule on /bank/*");
+    upsertRule("block_injection_waf", "all", "Enabled Bormo WAF SQLi/XSS payload blocking rule on /bank/*");
   } else if (controlId === "IT-AC-01") {
     upsertRule("strict_rbac_lock", "admin_routes", "Enforced strict RBAC deny on unauthorized /api/admin & /api/compliance requests");
+  } else if (controlId === "IT-NS-01") {
+    upsertRule("rate_limit", "all", "Enabled Bormo DDoS HTTP rate-limiting shield (> 5 req/10s -> HTTP 429) on /bank/*");
   } else if (controlId === "FT-TM-01") {
     const targets = info?.targets.length ? info.targets : ["CLT-55428"];
     for (const cid of targets) {
       upsertRule("freeze_aml_client", cid, `Placed AML structuring hold on clientId=${cid}`);
+    }
+  } else if (controlId === "FT-TM-02") {
+    const targets = info?.targets.length ? info.targets : ["CLT-55428"];
+    for (const cid of targets) {
+      upsertRule("freeze_aml_client", cid, `Placed disproportionate transfer / velocity hold on clientId=${cid}`);
     }
   }
 
@@ -267,6 +317,24 @@ export async function handleBankGateway(req: Request, url: URL): Promise<Respons
   };
 
   // ---- Enforce active Prohori mitigations first ----
+  const ipNow = Date.now();
+  const ipArr = ipFloodTimestamps.get(sourceIp) ?? [];
+  ipArr.push(ipNow);
+  while (ipArr.length && ipNow - ipArr[0]! > 10_000) ipArr.shift();
+  ipFloodTimestamps.set(sourceIp, ipArr);
+
+  if (ipArr.length > 5 && hasMitigation("IT-NS-01", "rate_limit", "all")) {
+    return new Response(
+      JSON.stringify({
+        blocked: true,
+        enforcedBy: "prohori-rate-limiter",
+        controlId: "IT-NS-01",
+        error: `Rate limit exceeded (${ipArr.length} req/10s from ${sourceIp}) — blocked by Prohori DDoS shield`,
+      }),
+      { status: 429, headers: { ...jsonHeaders, "retry-after": "30" } },
+    );
+  }
+
   if (INJECTION_PAT.test(fullInspect) && wafHardened) {
     return new Response(
       JSON.stringify({ blocked: true, enforcedBy: "prohori-waf", controlId: "IT-DP-01", error: "Blocked SQLi/XSS payload by Prohori WAF rule" }),
@@ -291,12 +359,37 @@ export async function handleBankGateway(req: Request, url: URL): Promise<Respons
     }
   }
 
+  if (/^\/api\/auth\/(register|password|change-password)\b/i.test(subPath) && method === "POST") {
+    const uid = extractJsonField(bodyText, "userId");
+    const pw = extractJsonField(bodyText, "newPassword") ?? extractJsonField(bodyText, "password") ?? "";
+    const weakReason = isWeakPassword(pw, uid);
+    if (weakReason && hasMitigation("IT-AC-02", "enforce_password_policy", "all")) {
+      return new Response(
+        JSON.stringify({
+          blocked: true,
+          enforcedBy: "prohori-password-policy",
+          controlId: "IT-AC-02",
+          error: `Rejected weak password (${weakReason}). Require >= 12 chars with uppercase, lowercase, digit, and symbol.`,
+        }),
+        { status: 400, headers: jsonHeaders },
+      );
+    }
+  }
+
   if (/^\/api\/(client\/transactions|transactions\/transfer)\b/i.test(subPath) && method === "POST") {
     const cid = extractTargetFromPayload("AML_STRUCTURING", bodyText);
-    if (cid && hasMitigation("FT-TM-01", "freeze_aml_client", cid)) {
+    if (
+      cid &&
+      (hasMitigation("FT-TM-01", "freeze_aml_client", cid) || hasMitigation("FT-TM-02", "freeze_aml_client", cid))
+    ) {
       return new Response(
-        JSON.stringify({ blocked: true, enforcedBy: "prohori-aml-hold", controlId: "FT-TM-01", error: `Transactions frozen for ${cid} by Prohori AML hold` }),
-        { status: 403, headers: { "content-type": "application/json" } },
+        JSON.stringify({
+          blocked: true,
+          enforcedBy: "prohori-aml-hold",
+          controlId: hasMitigation("FT-TM-02", "freeze_aml_client", cid) ? "FT-TM-02" : "FT-TM-01",
+          error: `Transactions frozen for ${cid} by Prohori AML / balance-anomaly hold`,
+        }),
+        { status: 403, headers: jsonHeaders },
       );
     }
   }
@@ -333,36 +426,86 @@ export async function handleBankGateway(req: Request, url: URL): Promise<Respons
     }
   }
 
-  // 3. Brute-Force Login Burst -> IT-AC-02
+  // 3. Brute-Force Login Burst (per userId) -> IT-AC-02
   if (/^\/api\/auth\/login\b/i.test(subPath) && method === "POST") {
+    const uid = extractJsonField(bodyText, "userId") ?? "unknown";
     const now = Date.now();
-    loginBurstTimestamps.push(now);
-    while (loginBurstTimestamps.length && now - loginBurstTimestamps[0]! > 60_000) loginBurstTimestamps.shift();
-    if (loginBurstTimestamps.length >= 2) {
+    const arr = loginBurstByUser.get(uid) ?? [];
+    arr.push(now);
+    while (arr.length && now - arr[0]! > 60_000) arr.shift();
+    loginBurstByUser.set(uid, arr);
+    if (arr.length >= 2) {
       detected.push(recordAttack({
         sourceIp,
         vector: "BRUTE_FORCE",
         controlId: "IT-AC-02",
         method,
         targetPath: subPath,
-        payloadPreview: `${loginBurstTimestamps.length} rapid login attempts/min: ${bodyText.slice(0, 100)}`,
+        payloadPreview: `${arr.length} rapid login attempts/min for ${uid}: ${bodyText.slice(0, 90)}`,
         severity: "high",
       }));
     }
   }
 
-  // 4. Rapid AML Structuring / High-Value Transfer Burst -> FT-TM-01
+  // 4. Weak Password Registration / Password Change -> IT-AC-02
+  if (/^\/api\/auth\/(register|password|change-password)\b/i.test(subPath) && method === "POST") {
+    const uid = extractJsonField(bodyText, "userId");
+    const pw = extractJsonField(bodyText, "newPassword") ?? extractJsonField(bodyText, "password") ?? "";
+    const weakReason = isWeakPassword(pw, uid);
+    if (weakReason) {
+      detected.push(recordAttack({
+        sourceIp,
+        vector: "WEAK_PASSWORD",
+        controlId: "IT-AC-02",
+        method,
+        targetPath: subPath,
+        payloadPreview: `Weak password submitted for ${uid ?? "user"} (${weakReason})`,
+        severity: "high",
+      }));
+    }
+  }
+
+  // 5. Disproportionate Transfer vs Balance & Rapid AML Structuring -> FT-TM-02 / FT-TM-01
   if (/^\/api\/(client\/transactions|transactions\/transfer)\b/i.test(subPath) && method === "POST") {
-    const now = Date.now();
-    txBurstTimestamps.push(now);
-    while (txBurstTimestamps.length && now - txBurstTimestamps[0]! > 60_000) txBurstTimestamps.shift();
+    const cid = extractJsonField(bodyText, "clientId") ?? "unknown";
+    const amount = extractJsonNumber(bodyText, "amount") ?? 0;
+    const balance = extractJsonNumber(bodyText, "balance") ?? extractJsonNumber(bodyText, "currentBalance");
+    const ratio = balance && balance > 0 ? amount / balance : 0;
+    if (balance !== null && balance >= 0 && amount > 0 && (amount > balance || ratio >= 0.8)) {
+      detected.push(recordAttack({
+        sourceIp,
+        vector: "BALANCE_ANOMALY",
+        controlId: "FT-TM-02",
+        method,
+        targetPath: subPath,
+        payloadPreview: `Disproportionate transfer ${amount} vs balance ${balance} (${Math.round(ratio * 100)}%) for clientId=${cid}`,
+        severity: "critical",
+      }));
+    } else {
+      const now = Date.now();
+      txBurstTimestamps.push(now);
+      while (txBurstTimestamps.length && now - txBurstTimestamps[0]! > 60_000) txBurstTimestamps.shift();
+      detected.push(recordAttack({
+        sourceIp,
+        vector: "AML_STRUCTURING",
+        controlId: "FT-TM-01",
+        method,
+        targetPath: subPath,
+        payloadPreview: `Burst #${txBurstTimestamps.length}: ${bodyText.slice(0, 120)}`,
+        severity: "critical",
+      }));
+    }
+  }
+
+  // 6. DDoS / High-Frequency HTTP Rate Flood (per IP across /bank/*) -> IT-NS-01
+  if (ipArr.length >= 15) {
     detected.push(recordAttack({
       sourceIp,
-      vector: "AML_STRUCTURING",
-      controlId: "FT-TM-01",
+      vector: "DDOS_FLOOD",
+      controlId: "IT-NS-01",
       method,
       targetPath: subPath,
-      payloadPreview: `Burst #${txBurstTimestamps.length}: ${bodyText.slice(0, 120)}`,
+      payloadPreview: `HTTP flood from ${sourceIp}: ${ipArr.length} requests in 10s hitting ${subPath}`,
       severity: "critical",
     }));
   }

@@ -157,7 +157,7 @@ async function runInvestigator(sessionId: string, c: Candidate, e: Evidence, pro
   const verdictAgent = new Agent({ id: "sentinel-verdict", name: "Sentinel verdict", instructions: VERDICT_RULES, model: modelFor(sessionId) });
   const res = await withTimeout(
     verdictAgent.generate(
-      `${intro}\n\nPreconditions to answer (use these ids): ${profile.preconditions.map((p) => `${p.id}: ${p.text}`).join(" | ")}\n\n<steps>\n${transcript}\n</steps>\n\n<investigator_notes>\n${clip(notes.text ?? "", 4000)}\n</investigator_notes>`,
+      `${intro}\n\nPreconditions to answer (use these ids): ${profile.preconditions.map((p) => `${p.id}: ${p.text}`).join(" | ")}\n\n<steps>\n${transcript}\n</steps>\n\n<investigator_notes>\n${clip(notes.text ?? "", 4000)}\n</investigator_notes>\n\nReturn the verdict as valid JSON.`,
       { structuredOutput: { schema: VerdictSchema } },
     ),
     90_000, "verdict",

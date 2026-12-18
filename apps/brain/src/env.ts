@@ -69,6 +69,8 @@ export const env = {
     groqModel: process.env.GROQ_MODEL ?? "openai/gpt-oss-120b",
     openrouterKeys: csvList(process.env.OPENROUTER_API_KEYS ?? ""),
     openrouterModel: process.env.OPENROUTER_MODEL ?? "openrouter/free",
+    sandbaseKeys: csvList(process.env.SANDBASE_API_KEYS ?? process.env.SANDBASE_API_KEY ?? ""),
+    sandbaseModel: process.env.SANDBASE_MODEL ?? "deepseek/deepseek-v4.1-flash:free",
   },
   /** Public URL daemons use to reach the brain (for enroll install command). */
   publicUrl: process.env.BRAIN_PUBLIC_URL ?? `http://127.0.0.1:${process.env.BRAIN_PORT ?? 4400}`,

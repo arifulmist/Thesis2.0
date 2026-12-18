@@ -80,17 +80,33 @@ export function sha256(s: string): string {
 }
 
 // ---------------- settings ----------------
+export const DEFAULT_AUTONOMOUS_POLICY = {
+  enabled: false,
+  allowedActions: ["firewall_port", "nginx_block_multipart", "set_config_directive", "upgrade_packages"] as import("@prohori/shared").ActionType[],
+  allowedHosts: ["*"],
+  minPriority: "critical" as const,
+  requireKev: false,
+  allowPartialOnNoFix: true,
+};
+
 const DEFAULT_SETTINGS: Settings = {
   reportEmails: env.defaultReportEmails,
   scanIntervalSec: 45,
   wildRefreshSec: 900,
   cveScanEnabled: false,
+  autonomous: { ...DEFAULT_AUTONOMOUS_POLICY },
 };
 
 export function getSettings(): Settings {
   const rows = db.query("SELECT key, value FROM settings").all() as { key: string; value: string }[];
-  const s: any = { ...DEFAULT_SETTINGS };
-  for (const r of rows) if (r.key in DEFAULT_SETTINGS) s[r.key] = JSON.parse(r.value);
+  const s: any = { ...DEFAULT_SETTINGS, autonomous: { ...DEFAULT_AUTONOMOUS_POLICY } };
+  for (const r of rows) {
+    if (r.key === "autonomous") {
+      s.autonomous = { ...DEFAULT_AUTONOMOUS_POLICY, ...JSON.parse(r.value) };
+    } else if (r.key in DEFAULT_SETTINGS) {
+      s[r.key] = JSON.parse(r.value);
+    }
+  }
   return s as Settings;
 }
 

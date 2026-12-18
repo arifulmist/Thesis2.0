@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { StatusResponse } from "@prohori/shared";
-import { Activity, Bug, CircleUser, LayoutDashboard, LogOut, MessageSquare, ScrollText, Server, Settings, ShieldCheck } from "lucide-react";
+import { Activity, Bug, CheckSquare, CircleUser, FileText, LayoutDashboard, LogOut, MessageSquare, ScrollText, Server, Settings, ShieldCheck } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { LiveDot } from "@/components/ui";
 import { usePoll } from "@/lib/api";
@@ -14,6 +14,8 @@ const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/compliance", label: "Compliance & Risk", icon: ShieldCheck },
   { href: "/findings", label: "Findings", icon: Bug },
+  { href: "/reports", label: "Reports", icon: FileText },
+  { href: "/approvals", label: "Approvals", icon: CheckSquare },
   { href: "/chat", label: "Sentinel", icon: MessageSquare },
   { href: "/events", label: "Audit Log", icon: ScrollText },
   { href: "/settings", label: "Settings", icon: Settings },
@@ -27,6 +29,7 @@ export function Sidebar() {
     fetch("/api/me").then((r) => (r.ok ? r.json() : null)).then((d: { username?: string } | null) => setMe(d?.username ?? null)).catch(() => {});
   }, []);
   const exposed = data?.totals.exposed ?? 0;
+  const pending = data?.pendingActions ?? 0;
   const unhealthy = data?.hosts.filter((h) => h.health?.alert).length ?? 0;
 
   async function logout() {
@@ -42,7 +45,7 @@ export function Sidebar() {
       <nav className="flex-1 space-y-0.5 overflow-y-auto px-2">
         {NAV.map(({ href, label, icon: Icon }) => {
           const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
-          const count = href === "/findings" ? exposed : 0;
+          const count = href === "/findings" ? exposed : href === "/approvals" ? pending : 0;
           return (
             <Link
               key={href}

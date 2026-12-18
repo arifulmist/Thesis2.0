@@ -406,7 +406,7 @@ function seedSsh() {
       state: "rejected",
       createdAt: iso(-600),
       decidedAt: iso(-590),
-      decidedBy: "zamil",
+      decidedBy: "ariful",
       decisionNote: "Covered by the config change action, which restarts ssh itself.",
     }),
   );
@@ -541,8 +541,8 @@ log("host_offline", "bank-batch-01 missed heartbeats", { actor: "prohori", hostI
 log("host_online", "bank-batch-01 reconnected", { actor: "daemon:batch-c", hostId: "batch-c", ago: 850 });
 log("inventory_changed", "bank-web-01 inventory changed: 1 package updated", { actor: "daemon:web-a", hostId: "web-a", ago: 840 });
 log("wild_refreshed", "CISA KEV refreshed: 2 new entries", { ago: 800 });
-log("settings_changed", "zamil changed scan interval to 45s", { actor: "zamil", ago: 700, data: { scanIntervalSec: 45 } });
-log("demo_inject", "zamil released PHP2Shell for replay (Oct 21 disclosure)", { actor: "zamil", cveId: PHP2SHELL[0], ago: 600 });
+log("settings_changed", "ariful changed scan interval to 45s", { actor: "ariful", ago: 700, data: { scanIntervalSec: 45 } });
+log("demo_inject", "ariful released PHP2Shell for replay (Oct 21 disclosure)", { actor: "ariful", cveId: PHP2SHELL[0], ago: 600 });
 log("scan_started", "Scheduled scan started", { ago: 560 });
 log("cve_discovered", "New CVE relevant to our inventory: CVE-2026-109618 (PHP2Shell, KEV)", { cveId: PHP2SHELL[0], ago: 555 });
 log("cve_discovered", "New CVE relevant to our inventory: CVE-2026-109619 (PHP2Shell, KEV)", { cveId: PHP2SHELL[1], ago: 554 });
@@ -552,7 +552,7 @@ log("finding_new", "CVE-2026-109618 on bank-web-02: not affected (patched build)
 log("scan_finished", "Scan finished: 6 new findings", { ago: 540, data: { newFindings: 6 } });
 log("report_generated", "Report generated: PHP2Shell exposure (1 exposed, 1 vulnerable, 1 safe)", { ago: 530, data: { reportId: "r-php2shell" } });
 log("report_sent", "Report emailed", { ago: 528, data: { reportId: "r-php2shell", recipients: ["it-team@bank.example"] } });
-log("login", "zamil signed in", { actor: "zamil", ago: 450 });
+log("login", "ariful signed in", { actor: "ariful", ago: 450 });
 log("action_proposed", "Prohori proposed nginx_block_multipart on bank-web-01", { hostId: "web-a", ago: 400, data: { actionId: "a-block-web-a" } });
 log("action_revised", "Prohori revised the proposal: close port 80/tcp instead of blocking multipart", { hostId: "web-a", ago: 380, data: { actionId: "a-fw-web-a", supersedes: "a-block-web-a", threadId: "t-demo-review" } });
 log("action_proposed", "Prohori proposed upgrade_packages on bank-web-01", { hostId: "web-a", ago: 370, data: { actionId: "a-upgrade-web-a" } });

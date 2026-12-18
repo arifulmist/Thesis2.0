@@ -31,15 +31,18 @@ export function actionCatalog() {
   };
 }
 
-const PlanSchema = z.object({
-  items: z.array(z.object({
-    kind: z.enum(["containment", "fix", "partial"]),
-    summary: z.string().describe("one sentence, host-specific"),
-    tradeoff: z.string().describe("what it costs / what risk remains"),
-    actionType: z.string().nullable().describe("an action type from the catalog, or null if no allowed action implements it"),
-    params: z.record(z.string(), z.any()).nullable(),
-  })).min(1).max(6),
+const PlanEntrySchema = z.object({
+  kind: z.enum(["containment", "fix", "partial"]).optional(),
+  summary: z.string().describe("one sentence, host-specific").optional(),
+  description: z.string().optional(),
+  tradeoff: z.string().describe("what it costs / what risk remains").optional(),
+  actionType: z.string().nullable().describe("an action type from the catalog, or null if no allowed action implements it"),
+  params: z.record(z.string(), z.any()).nullable().optional(),
 });
+const PlanSchema = z.object({
+  items: z.array(PlanEntrySchema).min(1).max(6),
+});
+const FlexiblePlanSchema = z.union([PlanSchema, z.array(PlanEntrySchema).min(1).max(6)]);
 
 const PLANNER_RULES = `You are Sentinel's remediation planner for ONE server and ONE vulnerability. Produce a short ranked plan.
 Kinds: "fix" = removes the vulnerability (normally upgrading the affected packages to the distribution's fixed build); "containment" = removes the network exposure immediately without fixing (e.g. closing the port the vulnerable component is reachable on — the service on that port goes offline); "partial" = reduces risk but leaves the server vulnerable (configuration workarounds from the threat profile).
@@ -168,8 +171,28 @@ export async function planRemediation(sessionId: string, c: Candidate, k: Classi
       hostFacts: "error" in facts ? facts : { listeners: facts.listeners, firewall: facts.firewall, config: facts.config },
       catalog: actionCatalog(),
     };
-    const res = await withTimeout(agent.generate(`Plan input (JSON):\n${clip(JSON.stringify(input, null, 1), 14000)}`, { structuredOutput: { schema: PlanSchema } }), 90_000, "planner");
-    const items = (res.object as z.infer<typeof PlanSchema>).items as PlanItem[];
+    const res = await withTimeout(
+      agent.generate(
+        `Return a valid JSON object {"items": [...]} for this remediation plan input (JSON):\n${clip(JSON.stringify(input, null, 1), 14000)}`,
+        { structuredOutput: { schema: FlexiblePlanSchema } },
+      ),
+      90_000, "planner",
+    );
+    const raw = res.object as z.infer<typeof FlexiblePlanSchema>;
+    const rawList = Array.isArray(raw) ? raw : raw.items;
+    const items: PlanItem[] = rawList.map((entry) => {
+      const actionType = entry.actionType ?? null;
+      const inferredKind: PlanItem["kind"] =
+        entry.kind ?? (actionType === "upgrade_packages" ? "fix" : actionType === "firewall_port" ? "containment" : "partial");
+      const summary = (entry.summary ?? entry.description ?? "Follow distribution advisory remediation.").trim();
+      return {
+        kind: inferredKind,
+        summary,
+        tradeoff: (entry.tradeoff ?? (inferredKind === "fix" ? "Brief service restart; complete fix." : "Interim risk reduction only.")).trim(),
+        actionType,
+        params: entry.params ?? null,
+      };
+    });
     return { plan: normalise(items, k, vendorFix) };
   } catch (e) {
     return { plan: normalise(fallbackPlan(k, vendorFix), k, vendorFix), error: (e as Error).message };
